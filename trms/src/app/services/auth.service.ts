@@ -9,7 +9,8 @@ export class AuthService {
 
   constructor(private http: HttpClient) {}
 
-  register(user: { username: string; password: string; role: string; email: string }): Observable<any> {
+  // No role: the server always registers new users as EMPLOYEE.
+  register(user: { username: string; password: string; email: string }): Observable<any> {
     return this.http.post(`${this.apiUrl}/login/register`, user, {
       headers: new HttpHeaders({ 'Content-Type': 'application/json' }),
     });

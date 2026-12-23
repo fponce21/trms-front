@@ -1,7 +1,7 @@
 <div class="container">
     <mat-card class="card">
       <!-- Tabs -->
-      <mat-tab-group (selectedTabChange)="toggleMode()" [selectedIndex]="isLoginMode() ? 0 : 1">
+      <mat-tab-group (selectedTabChange)="onTabChange($event.index)" [selectedIndex]="isLoginMode() ? 0 : 1">
         <mat-tab label="Login"></mat-tab>
         <mat-tab label="Register"></mat-tab>
       </mat-tab-group>
@@ -55,7 +55,10 @@
               [(ngModel)]="registerData.password"
               name="registerPassword"
               required
+              minlength="8"
+              maxlength="72"
             />
+            <mat-hint>8 to 72 characters</mat-hint>
           </mat-form-field>
           <mat-form-field appearance="fill">
             <mat-label>Email</mat-label>
@@ -66,17 +69,6 @@
               name="registerEmail"
               required
             />
-          </mat-form-field>
-          <mat-form-field appearance="fill">
-            <mat-label>Role</mat-label>
-            <mat-select
-              [(ngModel)]="registerData.role"
-              name="registerRole"
-              required
-            >
-              <mat-option value="EMPLOYEE">Employee</mat-option>
-              <mat-option value="MANAGER">Manager</mat-option>
-            </mat-select>
           </mat-form-field>
         </div>
   
