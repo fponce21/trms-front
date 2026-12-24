@@ -37,7 +37,8 @@ To point at a different API, create `.env.local` with `VITE_API_URL=http://host:
 ```
 src/
   api/        client.ts: every HTTP call goes through one function (base URL,
-              auth header, errors as ApiError with the status code); types.ts: API shapes
+              auth header, errors as ApiError carrying the API's Problem Details);
+              types.ts: API shapes (user, request, page, problem)
   auth/       AuthProvider + useAuth: who is logged in; RequireAuth guards pages
   pages/      LoginPage (login / register tabs) and DashboardPage, each with tests
 ```
@@ -46,7 +47,15 @@ src/
 
 - **Register:** username, password (8 to 72 characters) and email. The API decides the
   role; the form doesn't send one.
-- **Login:** HTTP Basic, checked against `GET /login`. Credentials are kept in memory
-  only, never in `localStorage`, so a refresh logs you out.
-- **Dashboard:** submit a request (amount, description) and see all requests with
-  their status. Who filed it and the `PENDING` status are set by the API, not the client.
+- **Login:** HTTP Basic, checked against `GET /login`, which also returns the user's
+  role. Credentials are kept in memory only, never in `localStorage`, so a refresh logs
+  you out. Logging out also clears cached data, so the next user never sees it.
+- **Dashboard, by role:**
+  - Employees see "My requests" and a form to submit one (amount, description).
+  - Managers see "All requests" with an Employee column, and no form.
+  - The role only decides what to show. The API enforces who can see and do what.
+- **Paging:** 10 per page, newest first, with Previous/Next. Each page is cached
+  separately, and the old page stays on screen while the next one loads.
+- **Errors:** a `400` shows the API's own field messages (for example
+  `amount: numeric value out of bounds`); a `403` explains that only employees can submit.
+- Who filed a request and the `PENDING` status are set by the API, not the client.
