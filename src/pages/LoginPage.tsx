@@ -94,7 +94,12 @@ function messageFor(e: unknown, mode: Mode): string {
   if (e instanceof ApiError) {
     if (mode === 'login' && e.status === 401) return 'Invalid username or password.'
     if (mode === 'register' && e.status === 409) return 'That username or email is already taken.'
-    if (e.status === 400) return 'Please check the form: some fields are not valid.'
+    if (e.status === 400) {
+      const fields = Object.entries(e.fieldErrors)
+      return fields.length > 0
+        ? fields.map(([field, message]) => `${field}: ${message}`).join('; ')
+        : 'Please check the form: some fields are not valid.'
+    }
   }
   return 'Something went wrong. Is the API running?'
 }

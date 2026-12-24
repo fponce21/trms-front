@@ -2,17 +2,31 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
-import type { Reimbursement } from '../api/types'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Page, Reimbursement, Role } from '../api/types'
 import { DashboardPage } from './DashboardPage'
 
 // The dashboard only needs "who is logged in", so give it a fixed user instead of a real login.
+// Each test picks the role.
+let role: Role = 'EMPLOYEE'
 vi.mock('../auth/useAuth', () => ({
-  useAuth: () => ({ credentials: { username: 'erin', password: 'pw' }, logout: vi.fn() }),
+  useAuth: () => ({
+    credentials: { username: 'erin', password: 'pw' },
+    user: { id: 3, username: 'erin', email: 'erin@example.test', role },
+    logout: vi.fn(),
+  }),
 }))
+
+beforeEach(() => {
+  role = 'EMPLOYEE'
+})
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function pageOf(content: Reimbursement[], page = 0, totalElements = content.length, size = 10): Page<Reimbursement> {
+  return { content, page, size, totalElements, totalPages: Math.max(1, Math.ceil(totalElements / size)) }
 }
 
 function renderPage() {
@@ -27,25 +41,36 @@ function renderPage() {
   )
 }
 
-const existing: Reimbursement = { id: 1, userId: 3, amount: 250, description: 'AWS course', status: 'PENDING' }
+const existing: Reimbursement = {
+  id: 1,
+  userId: 3,
+  username: 'erin',
+  amount: 250,
+  description: 'AWS course',
+  status: 'PENDING',
+  createdAt: '2026-12-22T10:00:00Z',
+}
 
 describe('DashboardPage', () => {
-  it('lists requests from the API', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json([existing])))
+  it('lists my requests from the API', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json(pageOf([existing])))
+    vi.stubGlobal('fetch', fetchMock)
     renderPage()
 
+    expect(screen.getByRole('heading', { name: 'My requests' })).toBeInTheDocument()
     const row = (await screen.findByText('AWS course')).closest('tr')!
     expect(within(row).getByText('$250.00')).toBeInTheDocument()
     expect(within(row).getByText('PENDING')).toBeInTheDocument()
+    expect(fetchMock.mock.calls[0][0]).toContain('/reimbursements?page=0&size=10')
   })
 
   it('submits only amount and description, then reloads the list', async () => {
-    const created: Reimbursement = { id: 2, userId: 3, amount: 99.5, description: 'Book', status: 'PENDING' }
+    const created: Reimbursement = { ...existing, id: 2, amount: 99.5, description: 'Book' }
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(json([existing])) // first load
+      .mockResolvedValueOnce(json(pageOf([existing]))) // first load
       .mockResolvedValueOnce(json(created, 201)) // POST
-      .mockResolvedValueOnce(json([existing, created])) // reload after the POST
+      .mockResolvedValueOnce(json(pageOf([created, existing]))) // reload after the POST
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     renderPage()
@@ -61,10 +86,15 @@ describe('DashboardPage', () => {
     expect(JSON.parse(postOptions.body)).toEqual({ amount: 99.5, description: 'Book' })
   })
 
-  it('explains a 403 when a non-employee submits', async () => {
+  it("shows the API's field messages when the server rejects the form", async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValueOnce(json([])).mockResolvedValueOnce(json({ error: 'Forbidden' }, 403)),
+      vi
+        .fn()
+        .mockResolvedValueOnce(json(pageOf([])))
+        .mockResolvedValueOnce(
+          json({ title: 'Validation failed', status: 400, errors: { amount: 'numeric value out of bounds' } }, 400),
+        ),
     )
     const user = userEvent.setup()
     renderPage()
@@ -74,6 +104,38 @@ describe('DashboardPage', () => {
     await user.type(screen.getByLabelText('Description'), 'Course')
     await user.click(screen.getByRole('button', { name: 'Submit' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Only employees can submit requests')
+    expect(await screen.findByRole('alert')).toHaveTextContent('amount: numeric value out of bounds')
+  })
+
+  it('manager sees everyone, with an Employee column and no create form', async () => {
+    role = 'MANAGER'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(pageOf([existing]))))
+    renderPage()
+
+    expect(screen.getByRole('heading', { name: 'All requests' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'New request' })).not.toBeInTheDocument()
+    const row = (await screen.findByText('AWS course')).closest('tr')!
+    expect(within(row).getByText('erin')).toBeInTheDocument()
+  })
+
+  it('pages through results', async () => {
+    const second: Reimbursement = { ...existing, id: 11, description: 'Older item' }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(pageOf([existing], 0, 11)))
+      .mockResolvedValueOnce(json(pageOf([second], 1, 11)))
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    renderPage()
+
+    expect(await screen.findByText('Page 1 of 2 (11 total)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+
+    expect(await screen.findByText('Older item')).toBeInTheDocument()
+    expect(screen.getByText('Page 2 of 2 (11 total)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    expect(fetchMock.mock.calls[1][0]).toContain('page=1&size=10')
   })
 })

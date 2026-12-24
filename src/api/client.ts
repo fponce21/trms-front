@@ -1,5 +1,7 @@
 import type {
   CreateReimbursementRequest,
+  Page,
+  ProblemDetail,
   RegisterRequest,
   Reimbursement,
   UserResponse,
@@ -14,13 +16,20 @@ export interface Credentials {
   password: string
 }
 
-/** An HTTP error with the status code, so callers can tell 401 from 409 from 500. */
+/** An HTTP error carrying the API's Problem Details, so callers can react to the status and fields. */
 export class ApiError extends Error {
   readonly status: number
+  readonly problem: ProblemDetail
 
-  constructor(status: number, message: string) {
-    super(message)
+  constructor(status: number, problem: ProblemDetail) {
+    super(problem.detail ?? `Request failed (${status})`)
     this.status = status
+    this.problem = problem
+  }
+
+  /** Field-level validation messages from the API, e.g. { amount: "must be greater than 0" }. */
+  get fieldErrors(): Record<string, string> {
+    return this.problem.errors ?? {}
   }
 }
 
@@ -39,29 +48,28 @@ async function request<T>(path: string, options: RequestInit = {}, credentials?:
   const response = await fetch(`${API_URL}${path}`, { ...options, headers })
 
   if (!response.ok) {
-    let message = `Request failed (${response.status})`
+    let problem: ProblemDetail = {}
     try {
-      const body = await response.json()
-      if (typeof body?.error === 'string') message = body.error
+      problem = await response.json()
     } catch {
-      // body wasn't JSON; keep the generic message
+      // body wasn't JSON (e.g. a 401 from the security filter); the status is enough
     }
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, problem)
   }
 
   const type = response.headers.get('Content-Type') ?? ''
-  return (type.includes('application/json') ? response.json() : response.text()) as Promise<T>
+  return (type.includes('json') ? response.json() : response.text()) as Promise<T>
 }
 
 export const api = {
   register: (body: RegisterRequest) =>
     request<UserResponse>('/login/register', { method: 'POST', body: JSON.stringify(body) }),
 
-  /** Checks the credentials. Resolves if they are valid, throws ApiError(401) if not. */
-  login: (credentials: Credentials) => request<string>('/login', {}, credentials),
+  /** Checks the credentials and returns who you are (with your role). Throws ApiError(401) if wrong. */
+  login: (credentials: Credentials) => request<UserResponse>('/login', {}, credentials),
 
-  listReimbursements: (credentials: Credentials) =>
-    request<Reimbursement[]>('/reimbursements', {}, credentials),
+  listReimbursements: (credentials: Credentials, page: number, size: number) =>
+    request<Page<Reimbursement>>(`/reimbursements?page=${page}&size=${size}`, {}, credentials),
 
   createReimbursement: (credentials: Credentials, body: CreateReimbursementRequest) =>
     request<Reimbursement>('/reimbursements', { method: 'POST', body: JSON.stringify(body) }, credentials),

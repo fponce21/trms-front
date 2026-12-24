@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../auth/AuthContext'
@@ -7,14 +8,16 @@ import { LoginPage } from './LoginPage'
 
 function renderPage() {
   render(
-    <AuthProvider>
-      <MemoryRouter initialEntries={['/']}>
-        <Routes>
-          <Route path="/" element={<LoginPage />} />
-          <Route path="/dashboard" element={<p>Dashboard page</p>} />
-        </Routes>
-      </MemoryRouter>
-    </AuthProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<LoginPage />} />
+            <Route path="/dashboard" element={<p>Dashboard page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
   )
 }
 
@@ -46,6 +49,25 @@ describe('LoginPage', () => {
     expect(sentBody).toEqual({ username: 'bob', password: 'Test-Only-123', email: 'bob@example.test' })
   })
 
+  it('shows the API field messages when registration is invalid', async () => {
+    mockFetch(400, {
+      title: 'Validation failed',
+      status: 400,
+      detail: 'One or more fields are invalid.',
+      errors: { email: 'must be a well-formed email address' },
+    })
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(screen.getByRole('tab', { name: 'Register' }))
+    await user.type(screen.getByLabelText('Username'), 'bob')
+    await user.type(screen.getByLabelText('Password'), 'Test-Only-123')
+    await user.type(screen.getByLabelText('Email'), 'bob@example.test')
+    await user.click(screen.getByRole('button', { name: 'Register' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('email: must be a well-formed email address')
+  })
+
   it('shows an error on wrong credentials and stays on the page', async () => {
     mockFetch(401)
     const user = userEvent.setup()
@@ -60,7 +82,7 @@ describe('LoginPage', () => {
   })
 
   it('goes to the dashboard after a successful login, sending Basic auth', async () => {
-    const fetchMock = mockFetch(200, 'Logged in as: bob')
+    const fetchMock = mockFetch(200, { id: 1, username: 'bob', email: 'bob@example.test', role: 'EMPLOYEE' })
     const user = userEvent.setup()
     renderPage()
 
